@@ -95,7 +95,7 @@ export async function read(source, contract, fn, args = []) {
 // ---------- setup helpers ----------
 /** Funds a testnet account with Friendbot (10,000 test XLM). */
 export async function fund(publicKey) {
-  const r = await fetch(`${NETWORK.friendbot}/?addr=${encodeURIComponent(publicKey)}`);
+  const r = await fetch(`${NETWORK.friendbot}/?addr=${encodeURIComponent(publicKey)}`, { signal: AbortSignal.timeout(30000) });
   if (!r.ok) {
     const body = await r.text();
     if (/already funded|createAccountAlreadyExist/i.test(body)) return;

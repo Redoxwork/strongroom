@@ -22,6 +22,18 @@ let info = null;
 let mode = "spend"; // overview form: spend | quantum | deposit
 const app = document.getElementById("app");
 
+// All transactions go through one queue: they share accounts (sequence numbers)
+// and the vault's quantum nonce, so running two at once makes one of them fail.
+let chain = Promise.resolve();
+const serial = (fn) => { const p = chain.then(fn, fn); chain = p.catch(() => {}); return p; };
+
+// Change page through the hash only, so each change renders exactly once.
+function navigate(hash) {
+  const target = hash.replace(/^#/, "");
+  if (location.hash.replace(/^#/, "") === target) route();
+  else location.hash = target;
+}
+
 function load() { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } }
 function save() { localStorage.setItem(KEY, JSON.stringify(store)); }
 const hasVault = () => !!(store.vaultId && store.owner && store.daily && store.pqSeed);
@@ -81,6 +93,8 @@ const explain = (e) => {
 function addEntry(e) {
   store.entries = [{ t: Date.now(), ...e }, ...(store.entries || [])].slice(0, 100);
   save();
+  drawRecent();
+  drawActivity();
 }
 
 // ---------- landing ----------
@@ -155,8 +169,7 @@ async function restoreFromFile(ev) {
         !StrKey.isValidEd25519SecretSeed(b.daily) || !/^[0-9a-f]{64}$/.test(b.pqSeed)) throw new Error();
     store = { vaultId: b.vaultId, owner: b.owner, daily: b.daily, pqSeed: b.pqSeed, limit: b.limit, entries: b.entries || [] };
     save();
-    location.hash = "#overview";
-    route();
+    navigate("#overview");
     toast("Vault restored");
   } catch {
     setResult(out, "bad", "That file isn't a Strongroom backup.");
@@ -212,7 +225,7 @@ async function renderCreating() {
     const dep = await V.deposit(o.publicKey(), o, vaultId, FIRST_DEPOSIT);
     addEntry({ kind: "deposit", text: "Deposit from main account", amount: FIRST_DEPOSIT.toString(), dir: "in", hash: dep.hash });
     set("deposit", "done");
-    setTimeout(() => { location.hash = "#overview"; route(); toast("Vault ready"); }, 500);
+    setTimeout(() => { navigate("#overview"); toast("Vault ready"); }, 500);
   } catch (e) {
     set(current, "error");
     setResult(out, "bad", `${esc(e.message || e)} <button class="btn outline sm" id="retry" style="margin-left:8px">Try again</button>`);
@@ -371,12 +384,12 @@ async function onMove(ev) {
     if (mode === "spend") {
       busy(btn, true, "Sending…"); setResult(out, "wait", "Signing with your everyday key…");
       const d = daily();
-      const r = await V.spend(d.publicKey(), d, store.vaultId, to, amount);
+      const r = await serial(() => V.spend(d.publicKey(), d, store.vaultId, to, amount));
       addEntry({ kind: "spend", text: `Everyday spend to ${short(to)}`, amount: amount.toString(), dir: "out", hash: r.hash });
       setResult(out, "ok", `Sent ${xlm(amount)} XLM. ${ext(txLink(r.hash), "View transaction")}`);
     } else if (mode === "deposit") {
       busy(btn, true, "Depositing…"); setResult(out, "wait", "Moving XLM into the vault…");
-      const r = await V.deposit(o.publicKey(), o, store.vaultId, amount);
+      const r = await serial(() => V.deposit(o.publicKey(), o, store.vaultId, amount));
       addEntry({ kind: "deposit", text: "Deposit from main account", amount: amount.toString(), dir: "in", hash: r.hash });
       setResult(out, "ok", `Deposited ${xlm(amount)} XLM. ${ext(txLink(r.hash), "View transaction")}`);
     } else {
@@ -384,7 +397,7 @@ async function onMove(ev) {
       addEntry({ kind: "pq", text: `Quantum withdrawal to ${short(to)}`, amount: amount.toString(), dir: "out", hash: r.hash });
       setResult(out, "ok", `Signature verified on-chain. ${xlm(amount)} XLM sent. ${ext(txLink(r.hash), "View transaction")}`);
     }
-    $("#amt").value = "";
+    const amt = $("#amt"); if (amt) amt.value = "";
   } catch (e) {
     const { name, text } = explain(e);
     if (mode === "spend" && (name === "OverDailyLimit" || name === "NotAuthorized")) addEntry({ kind: "blocked", text: `Everyday key tried ${xlm(amount)} XLM` });
@@ -404,7 +417,7 @@ async function quantum(action, params, { btn, out, lattice }) {
   setResult(out, "wait", "Signing with ML-DSA-44, then Stellar verifies the signature…");
   try {
     const o = owner();
-    const r = await V.pqAction(o.publicKey(), o, store.vaultId, pq().secretKey, action, params);
+    const r = await serial(() => V.pqAction(o.publicKey(), o, store.vaultId, pq().secretKey, action, params));
     lc?.done(true);
     if (cap && lattice) cap.textContent = "Signature verified on Stellar";
     return r;
@@ -435,15 +448,21 @@ function drawRecent() {
   const rows = (store.entries || []).slice(0, 6).map(entryRow);
   el.innerHTML = rows.length ? rows.join("") : `<p class="empty">Your transfers will show up here.</p>`;
 }
-function viewActivity() {
+function drawActivity() {
+  const el = $("[data-all]");
+  if (!el) return;
   const rows = (store.entries || []).map(entryRow);
+  el.innerHTML = rows.length ? rows.join("") : `<p class="empty">Your transfers will show up here.</p>`;
+}
+function viewActivity() {
   $("#content").innerHTML = `
     ${pageHead("Activity", "Everything this browser has done with the vault.")}
     <section class="card">
       <div class="card-head"><div><h2>All activity</h2><p>Blocked attempts never reach the chain, so they have no transaction.</p></div>${ext(contractLink(store.vaultId), "Contract on Stellar Expert")}</div>
-      <div class="list">${rows.length ? rows.join("") : `<p class="empty">Your transfers will show up here.</p>`}</div>
+      <div class="list" data-all></div>
     </section>`;
   bindHead();
+  drawActivity();
 }
 
 // ---------- security ----------
@@ -510,26 +529,26 @@ async function runTheft() {
   busy(btn, true, "Stealing…"); setResult(out, "wait", "");
   try {
     if (!store.thief) { const t = Keypair.random(); await V.fund(t.publicKey()); store.thief = t.publicKey(); save(); }
-    await refresh();
-    const remaining = BigInt(info.remaining_today);
+    const cur = await V.vaultInfo(owner().publicKey(), store.vaultId);
+    const remaining = BigInt(cur.remaining_today);
     const d = daily();
     if (remaining > 0n) {
-      const r = await V.spend(d.publicKey(), d, store.vaultId, store.thief, remaining);
+      const r = await serial(() => V.spend(d.publicKey(), d, store.vaultId, store.thief, remaining));
       addEntry({ kind: "spend", text: "Thief took the rest of today's allowance", amount: remaining.toString(), dir: "out", hash: r.hash });
       logTo("#thief-log", "ok", `Took ${xlm(remaining, 0)} XLM, what was left of today's allowance.`);
     } else {
       logTo("#thief-log", "ok", "Today's allowance is already used up.");
     }
-    const grab = BigInt(info.balance) > 0n ? BigInt(info.balance) : 1000n * V.STROOPS;
+    const grab = BigInt(cur.balance) > remaining ? BigInt(cur.balance) - remaining : 1000n * V.STROOPS;
     try {
-      await V.spend(d.publicKey(), d, store.vaultId, store.thief, grab);
+      await serial(() => V.spend(d.publicKey(), d, store.vaultId, store.thief, grab));
       logTo("#thief-log", "bad", "Drained the vault. This should never happen.");
     } catch (e) {
       const { name } = explain(e);
       addEntry({ kind: "blocked", text: `Thief tried to take ${xlm(grab, 0)} XLM` });
       logTo("#thief-log", "bad", name === "OverDailyLimit" ? "Tried to take everything. Blocked by the allowance." : `Tried to take everything. Blocked (${name}).`);
     }
-    $("#owner-log").innerHTML = "<li>Everything above the allowance is safe. Freeze or replace the key.</li>";
+    const ol = $("#owner-log"); if (ol) ol.innerHTML = "<li>Everything above the allowance is safe. Freeze or replace the key.</li>";
   } catch (e) {
     setResult(out, "bad", esc(explain(e).text));
   } finally { busy(btn, false); refresh(); }
@@ -583,7 +602,7 @@ async function onLimit(ev) {
     const r = await quantum("set_limit", [limit], { btn, out });
     addEntry({ kind: "pq", text: limit === 0n ? "Everyday key frozen" : `Allowance set to ${xlm(limit, 0)} XLM`, hash: r.hash });
     setResult(out, "ok", `Allowance updated. ${ext(txLink(r.hash), "View transaction")}`);
-    $("#limit-amt").value = "";
+    const la = $("#limit-amt"); if (la) la.value = "";
   } catch (e) { setResult(out, "bad", esc(explain(e).text)); }
   finally { refresh(); }
 }
@@ -621,21 +640,29 @@ function viewKeys() {
   $("#restore-label").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("#restore-file").click(); } };
   $("#forget").onclick = () => {
     if (!confirm("Remove this vault from this browser? Without a backup file you can't get its quantum key back.")) return;
-    localStorage.removeItem(KEY); store = {}; location.hash = ""; route();
+    localStorage.removeItem(KEY); store = {}; navigate("");
   };
   refresh();
 }
 
 // ---------- live data ----------
+let refreshSeq = 0;
+let retryTimer = null;
 async function refresh() {
   if (!hasVault()) return;
+  const mine = ++refreshSeq;
+  clearTimeout(retryTimer);
+  let data;
   try {
-    info = await V.vaultInfo(owner().publicKey(), store.vaultId);
+    data = await V.vaultInfo(owner().publicKey(), store.vaultId);
   } catch {
+    if (mine !== refreshSeq || !hasVault()) return;
     const a = $("[data-allow]"); if (a) a.textContent = "Can't reach Stellar testnet. Retrying…";
-    setTimeout(refresh, 5000);
+    retryTimer = setTimeout(refresh, 5000); // only ever one retry pending
     return;
   }
+  if (mine !== refreshSeq || !hasVault()) return; // a newer refresh started: drop this answer
+  info = data;
   const limit = BigInt(info.daily_limit), spent = BigInt(info.spent_today), left = BigInt(info.remaining_today);
   store.limit = limit.toString(); save();
   const frozen = limit === 0n;
@@ -666,6 +693,7 @@ async function refresh() {
 
 let netTimer = null;
 async function pingNetwork() {
+  if (document.hidden || !hasVault()) return;
   try {
     const l = await V.server.getLatestLedger();
     document.querySelectorAll("[data-net-dot]").forEach((d) => (d.className = "dot live"));
@@ -694,7 +722,7 @@ function backup() {
 
 // ---------- routing ----------
 function route() {
-  if (!hasVault()) { clearInterval(netTimer); netTimer = null; return renderLanding(); }
+  if (!hasVault()) { clearInterval(netTimer); netTimer = null; clearTimeout(retryTimer); return renderLanding(); }
   const page = currentPage();
   document.title = `${PAGES.find((p) => p.id === page).label} · Strongroom`;
   renderShell(page);
@@ -703,4 +731,5 @@ function route() {
   window.scrollTo(0, 0);
 }
 window.addEventListener("hashchange", route);
+document.addEventListener("visibilitychange", () => { if (!document.hidden && hasVault()) { pingNetwork(); refresh(); } });
 route();
