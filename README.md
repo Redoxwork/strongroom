@@ -7,7 +7,7 @@ A Stellar vault where small payments take **Face ID or a fingerprint**, and anyt
 
 **Live app:** https://redoxwork.github.io/strongroom/ (Stellar testnet)
 
-**Demo video:** https://youtu.be/fKvz7OYN4zU
+**Demo video:** https://youtu.be/M1-VGwCQMzg
 
 Built for Stellar Hacks: Full Orbit (December 2026). All code was written during the hackathon.
 
