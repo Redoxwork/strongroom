@@ -1,0 +1,80 @@
+{
+  "network": "testnet",
+  "vaultId": "CDBW6PUMRQYBTRF2OLKDQD3XO6KNBAJ5WAZLMNJJ24YTCD5R3O6K3IST",
+  "wasmHash": "c62234a73e94d7d349acb04123833d0cdc1503a550dff0e59bae76b5d43f40c5",
+  "finalBalanceXLM": 90,
+  "dailyKey": "GAK4VCSCRG4HJD7GJIJVCOVDCCH4PBUYGFU7Q5L4L2N2MV4FFVRB3GI5",
+  "nonce": 4,
+  "steps": [
+    {
+      "step": "upload wasm",
+      "hash": "54fd962406b9eab95213ea7b8719ff67b45e253369b687ea708d740daf9b561a"
+    },
+    {
+      "step": "deploy vault (limit 100 XLM/day)",
+      "hash": "b53542bd8e7f2a020e5948ef41e0081248643d995bd480fb83e30c72dc451d4f",
+      "vaultId": "CDBW6PUMRQYBTRF2OLKDQD3XO6KNBAJ5WAZLMNJJ24YTCD5R3O6K3IST"
+    },
+    {
+      "step": "client message encoding matches contract",
+      "bytes": 208
+    },
+    {
+      "step": "deposit 500 XLM",
+      "hash": "4b32d3911277ecd25a2fb669818fc7c697861ff4b51297c4f2772a0fd03f9727"
+    },
+    {
+      "step": "daily key spends 60 XLM",
+      "hash": "c6f13b2c8db93f5f44a557609d2e06f987a038b02dab9c8a0c6b1b3d17e7bdfe"
+    },
+    {
+      "step": "daily key tries 50 XLM more (over limit)",
+      "blocked": true,
+      "error": "OverDailyLimit"
+    },
+    {
+      "step": "quantum key withdraws 300 XLM",
+      "hash": "013b79158533079ae91ecc9aa39dd13bb980524fb6378730a604af1ff0bb83e4"
+    },
+    {
+      "step": "replay of used quantum signature",
+      "blocked": true,
+      "error": "BadNonce"
+    },
+    {
+      "step": "withdraw signed by a different quantum key",
+      "blocked": true,
+      "error": "QuantumSignatureInvalid"
+    },
+    {
+      "step": "thief with daily key takes remaining 40 XLM",
+      "hash": "10bdc56ca7b770c01f0ce90dda456f6c52a28da83263ef253f404ee12b621684"
+    },
+    {
+      "step": "thief tries to drain 100 XLM",
+      "blocked": true,
+      "error": "OverDailyLimit"
+    },
+    {
+      "step": "quantum key freezes daily key (limit 0)",
+      "hash": "12116d6f411d261b175eeaae2ea669dc15aa8aa7e376037ce6db2f293b3dae62"
+    },
+    {
+      "step": "quantum key rotates daily key",
+      "hash": "10d52e5aa733f693d357674b49e577903d2d7f714470068a6460fbc5dce082c7"
+    },
+    {
+      "step": "quantum key sets limit to 200 XLM",
+      "hash": "60cb2b66d2852dfe5d6da81dbb04221f6cb454dac3cee74bd988c858c61ffc88"
+    },
+    {
+      "step": "old (stolen) daily key tries to spend 10 XLM",
+      "blocked": true,
+      "error": "NotAuthorized"
+    },
+    {
+      "step": "new daily key spends 10 XLM",
+      "hash": "dd45e522a9b7f87cb51efe87d3fac27608f4aac93982ebb6a6d964c21d7ab0d7"
+    }
+  ]
+}

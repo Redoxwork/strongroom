@@ -1,0 +1,9 @@
+[package]
+name = "sbuild"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+soroban-spec = "=30.0.0"
+stellar-xdr = { version = "=30.0.0", default-features = false, features = ["std"] }
+wasmparser = "*"
