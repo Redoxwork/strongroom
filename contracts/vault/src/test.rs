@@ -244,3 +244,17 @@ fn payload_layout_is_stable() {
     };
     assert_eq!(msg, expected);
 }
+
+#[test]
+fn events_for_activity_history() {
+    use soroban_sdk::testutils::Events as _;
+    let t = setup();
+    let to = Address::generate(&t.env);
+    t.vault.spend(&to, &10);
+    let ours: std::vec::Vec<std::string::String> = t.env.events().all().events().iter()
+        .filter(|e| e.contract_id.as_ref().map(|c| soroban_sdk::Address::from_str(&t.env, &stellar_strkey::Contract(c.0 .0).to_string()) == t.vault.address).unwrap_or(false))
+        .map(|e| std::format!("{:?}", e))
+        .collect();
+    assert_eq!(ours.len(), 1);
+    assert!(ours[0].contains("StringM(spend)"));
+}

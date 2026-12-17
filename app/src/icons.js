@@ -19,6 +19,7 @@ export const I = {
   info: svg('<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/>'),
   alert: svg('<path d="M12 4 2.8 19.5h18.4z"/><path d="M12 10v4M12 17h.01"/>'),
   plus: svg('<path d="M12 5v14M5 12h14"/>'),
+  fingerprint: svg('<path d="M7.5 5.5A8 8 0 0 1 20 12v1M4 9.5A8 8 0 0 0 4 12v2M8 20a12 12 0 0 1-1.5-5.5V12a5.5 5.5 0 0 1 11 0v1.5M12 12v2.5a10 10 0 0 0 2.5 6.5M15.5 16.5c.2 1.4.6 2.6 1.2 3.5M9.5 12a2.5 2.5 0 0 1 5 0"/>'),
   bolt: svg('<path d="M13 3 5 13.5h6L10 21l8-10.5h-6z"/>'),
 };
 

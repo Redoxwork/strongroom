@@ -63,6 +63,19 @@ pub struct VaultInfo {
 }
 
 #[contractevent]
+pub struct VaultOpened {
+    pub daily_key: Address,
+    pub daily_limit: i128,
+}
+
+#[contractevent]
+pub struct Deposit {
+    #[topic]
+    pub from: Address,
+    pub amount: i128,
+}
+
+#[contractevent]
 pub struct Spend {
     #[topic]
     pub to: Address,
@@ -161,6 +174,7 @@ impl QuantumVault {
         s.set(&Key::Day, &(env.ledger().timestamp() / DAY));
         s.set(&Key::SpentToday, &0i128);
         s.set(&Key::Nonce, &0u64);
+        VaultOpened { daily_key, daily_limit }.publish(&env);
         bump(&env);
     }
 
@@ -171,6 +185,7 @@ impl QuantumVault {
             panic_with_error!(&env, VaultError::BadAmount);
         }
         token_client(&env).transfer(&from, &env.current_contract_address(), &amount);
+        Deposit { from, amount }.publish(&env);
         bump(&env);
     }
 

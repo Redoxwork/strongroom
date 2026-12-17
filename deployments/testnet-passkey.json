@@ -1,0 +1,20 @@
+{
+  "network": "testnet",
+  "passkeyWallet": "CD4U5JXMUC2WAYFWV6ZCISIU7RQ4YNWKIQGUKBCFQSJCASMBP7WWPIN5",
+  "vaultId": "CCXRKMHGE6YDXDWUVTUJZJHMHHP5ZGETCEGPXFDYFO2W3HROLMVNJOOX",
+  "passkeySpendTx": "b94c646861054c4d4e1a521db37525dd778277f3889de7f6233c80588c7b6a50",
+  "events": [
+    {
+      "name": "vault_opened",
+      "tx": "1b37ebbf5347d773438d6114b07fdb200fce214d4266f23d16ee349371afd89b"
+    },
+    {
+      "name": "deposit",
+      "tx": "ce33cfa909621e430ebf61421c0868c03dbe5bb521fef3328e108225000c25f3"
+    },
+    {
+      "name": "spend",
+      "tx": "b94c646861054c4d4e1a521db37525dd778277f3889de7f6233c80588c7b6a50"
+    }
+  ]
+}

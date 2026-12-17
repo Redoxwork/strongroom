@@ -4,6 +4,8 @@ import { Keypair, StrKey } from "@stellar/stellar-sdk";
 import * as V from "../../client/vault.js";
 import { latticeSvg, latticeController } from "./lattice.js";
 import { I, mark } from "./icons.js";
+import { createPasskey, passkeySign, passkeysSupported } from "../../client/passkey.js";
+import { encryptBackup, decryptBackup, askPassword } from "./backup.js";
 
 const KEY = "strongroom.v1";
 const DEFAULT_LIMIT = 100n * V.STROOPS;
@@ -36,10 +38,40 @@ function navigate(hash) {
 
 function load() { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } }
 function save() { localStorage.setItem(KEY, JSON.stringify(store)); }
-const hasVault = () => !!(store.vaultId && store.owner && store.daily && store.pqSeed);
+const hasVault = () => !!(store.vaultId && store.owner && store.pqSeed && (store.daily || store.passkey));
+const isPasskey = () => store.dailyType === "passkey" && !!store.passkey;
 const owner = () => Keypair.fromSecret(store.owner);
 const daily = () => Keypair.fromSecret(store.daily);
 const pq = () => V.newQuantumKey(hexToBytes(store.pqSeed));
+const dailyAddress = () => (isPasskey() ? store.passkey.wallet : daily().publicKey());
+const loadWasm = async (name) => new Uint8Array(await (await fetch(new URL(name, document.baseURI))).arrayBuffer());
+
+/** Everyday spend: a passkey prompt for passkey vaults, the browser key otherwise. */
+function spendDaily(to, amount) {
+  if (isPasskey()) {
+    const o = owner();
+    return V.spendWithPasskey(o.publicKey(), o, store.vaultId, to, amount, (payload) => passkeySign(store.passkey.credentialId, payload));
+  }
+  const d = daily();
+  return V.spend(d.publicKey(), d, store.vaultId, to, amount);
+}
+
+/** Makes a new everyday key of the given type. Call apply() once the vault points at it. */
+async function makeDailyKey(type) {
+  const o = owner();
+  if (type === "passkey") {
+    const pk = await createPasskey("Strongroom everyday key");
+    const h = await V.ensureWasm(o.publicKey(), o, await loadWasm("passkey_wallet.wasm"));
+    const w = await V.deployPasskeyWallet(o.publicKey(), o, h, pk.publicKey);
+    return {
+      address: w.contractId, hash: w.hash,
+      apply() { store.dailyType = "passkey"; store.passkey = { credentialId: pk.credentialId, publicKey: bytesToHex(pk.publicKey), wallet: w.contractId }; delete store.daily; },
+    };
+  }
+  const kp = Keypair.random();
+  await V.fund(kp.publicKey());
+  return { address: kp.publicKey(), apply() { store.dailyType = "key"; store.daily = kp.secret(); delete store.passkey; } };
+}
 
 // ---------- helpers ----------
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -83,6 +115,7 @@ const MESSAGES = {
   NotAuthorized: "Blocked: this key isn't allowed to spend from the vault any more.",
   BadAmount: "Enter an amount above zero.",
   BadLimit: "The allowance can't be negative.",
+  PasskeyCancelled: "Face ID or fingerprint was cancelled, so nothing was sent.",
 };
 const explain = (e) => {
   const name = V.errorName(e);
@@ -115,7 +148,7 @@ function renderLanding() {
         <div class="hero-copy">
           <span class="kicker">${I.bolt.replace('aria-hidden="true"', 'aria-hidden="true" width="14" height="14"')}Live on Stellar testnet, Protocol 30</span>
           <h1>Savings that stay safe after quantum computers arrive.</h1>
-          <p>Spend small amounts with a normal key. Anything bigger needs a post-quantum ML-DSA signature, and Stellar checks it on-chain before a single lumen moves.</p>
+          <p>Small payments take Face ID or a fingerprint. Anything bigger needs a post-quantum ML-DSA signature, and Stellar checks it on-chain before a single lumen moves.</p>
           <div class="row">
             <button class="btn on-cobalt" id="create">${I.plus}Create a test vault</button>
             <a class="btn ghost-cobalt" href="${REPO}" target="_blank" rel="noopener">View the code</a>
@@ -139,7 +172,7 @@ function renderLanding() {
     </section>
 
     <section class="features" aria-label="How Strongroom protects you">
-      <div class="feature"><span class="ico">${I.key}</span><h2>Everyday key</h2><p>A normal Stellar key for quick payments, capped by a daily allowance you choose.</p></div>
+      <div class="feature"><span class="ico">${I.fingerprint}</span><h2>Face ID for small payments</h2><p>Your everyday key is a passkey: Face ID or fingerprint, no seed phrase. It's capped by a daily allowance you choose.</p></div>
       <div class="feature"><span class="ico q">${I.lattice}</span><h2>Quantum key</h2><p>An ML-DSA-44 key made in your browser. Stellar verifies its signature inside the contract using Protocol 30.</p></div>
       <div class="feature"><span class="ico">${I.shield}</span><h2>Built-in recovery</h2><p>A stolen everyday key can only take what's left of today. The quantum key freezes or replaces it.</p></div>
     </section>
@@ -148,13 +181,13 @@ function renderLanding() {
       <h2>How it works</h2>
       <ol class="steps">
         <li><b>Open a vault</b><span>You get your own vault contract, a quantum key and 1,000 test XLM in about half a minute.</span></li>
-        <li><b>Spend day to day</b><span>Small payments use the everyday key, with no extra steps.</span></li>
+        <li><b>Spend day to day</b><span>Small payments just need Face ID or your fingerprint.</span></li>
         <li><b>Sign the big moves</b><span>Large withdrawals and key changes need the quantum key, and each signature works once.</span></li>
       </ol>
     </section>
   </main>
   <footer class="land-foot"><span>Testnet only. The contract is not audited, so don't use it for real money.</span><a href="${REPO}" target="_blank" rel="noopener">Source code</a></footer>`;
-  $("#create").onclick = renderCreating;
+  $("#create").onclick = renderChooseKey;
   $("#restore-label").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("#restore-file").click(); } };
   $("#restore-file").onchange = restoreFromFile;
 }
@@ -162,28 +195,60 @@ function renderLanding() {
 async function restoreFromFile(ev) {
   const out = $("#restore-result") || $("#keys-result");
   const file = ev.target.files[0];
+  ev.target.value = "";
   if (!file) return;
+  let b;
+  try { b = JSON.parse(await file.text()); } catch { return setResult(out, "bad", "That file isn't a Strongroom backup."); }
+  if (b.app !== "strongroom") return setResult(out, "bad", "That file isn't a Strongroom backup.");
   try {
-    const b = JSON.parse(await file.text());
-    if (b.app !== "strongroom" || !StrKey.isValidContract(b.vaultId) || !StrKey.isValidEd25519SecretSeed(b.owner) ||
-        !StrKey.isValidEd25519SecretSeed(b.daily) || !/^[0-9a-f]{64}$/.test(b.pqSeed)) throw new Error();
-    store = { vaultId: b.vaultId, owner: b.owner, daily: b.daily, pqSeed: b.pqSeed, limit: b.limit, entries: b.entries || [] };
+    if (b.v === 2) {
+      const pw = await askPassword({ title: "Unlock backup", text: `Enter the password for the backup of vault ${short(b.vaultId || "")}.`, submitLabel: "Unlock" });
+      if (pw === null) return;
+      b = { ...b, ...(await decryptBackup(b, pw)) };
+    }
+    const okDaily = (b.dailyType === "passkey" && b.passkey && StrKey.isValidContract(b.passkey.wallet)) || StrKey.isValidEd25519SecretSeed(b.daily || "");
+    if (!StrKey.isValidContract(b.vaultId) || !StrKey.isValidEd25519SecretSeed(b.owner) || !okDaily || !/^[0-9a-f]{64}$/.test(b.pqSeed)) throw new Error("That file isn't a Strongroom backup.");
+    store = {
+      vaultId: b.vaultId, owner: b.owner, pqSeed: b.pqSeed, limit: b.limit, createdLedger: b.createdLedger, thief: b.thief,
+      dailyType: b.dailyType || "key", daily: b.daily, passkey: b.passkey, entries: b.entries || [],
+    };
     save();
     navigate("#overview");
     toast("Vault restored");
-  } catch {
-    setResult(out, "bad", "That file isn't a Strongroom backup.");
+  } catch (e) {
+    setResult(out, "bad", esc(e.message || "That file isn't a Strongroom backup."));
   }
 }
 
 // ---------- create ----------
-async function renderCreating() {
-  const steps = [
-    ["fund", "Create two funded test accounts"],
-    ["pq", "Generate your quantum key in this browser"],
-    ["deploy", "Deploy your vault contract"],
-    ["deposit", "Deposit 1,000 test XLM"],
-  ];
+function renderChooseKey() {
+  const pk = passkeysSupported();
+  app.innerHTML = `
+  <header class="land-nav"><a class="brand" href="#">${mark}Strongroom</a></header>
+  <main class="create">
+    <div class="card">
+      <h1>Choose your everyday key</h1>
+      <p class="sub" style="margin-top:6px">It pays small amounts up to your daily allowance. Big moves always need the quantum key.</p>
+      <div class="choices">
+        <button class="choice" data-type="passkey" ${pk ? "" : "disabled"}>
+          <span class="ico q">${I.fingerprint}</span>
+          <span><b>Face ID or fingerprint</b><span>A passkey on this device. No seed phrase, nothing to copy. ${pk ? "Recommended." : "This browser doesn't support passkeys."}</span></span>
+        </button>
+        <button class="choice" data-type="key">
+          <span class="ico">${I.key}</span>
+          <span><b>Browser key</b><span>A normal Stellar key kept in this browser. Works everywhere.</span></span>
+        </button>
+      </div>
+      <p class="small sub" style="margin-top:14px">Either way, your quantum key is made in this browser and Stellar checks it on-chain.</p>
+    </div>
+  </main>`;
+  document.querySelectorAll("[data-type]").forEach((b) => (b.onclick = () => renderCreating(b.dataset.type)));
+}
+
+async function renderCreating(type = "key") {
+  const steps = type === "passkey"
+    ? [["fund", "Create a funded test account"], ["daily", "Set up Face ID or fingerprint"], ["pq", "Generate your quantum key"], ["deploy", "Deploy your vault contract"], ["deposit", "Deposit 1,000 test XLM"]]
+    : [["fund", "Create two funded test accounts"], ["pq", "Generate your quantum key"], ["deploy", "Deploy your vault contract"], ["deposit", "Deposit 1,000 test XLM"]];
   app.innerHTML = `
   <header class="land-nav"><a class="brand" href="#">${mark}Strongroom</a></header>
   <main class="create">
@@ -203,10 +268,18 @@ async function renderCreating() {
   const out = $("#create-result");
   let current = "fund";
   try {
-    const o = Keypair.random(), d = Keypair.random();
+    const o = Keypair.random();
+    store = { owner: o.secret(), entries: [] }; // owner first, so makeDailyKey can use it
     set("fund", "active");
-    await Promise.all([V.fund(o.publicKey()), V.fund(d.publicKey())]);
-    set("fund", "done");
+    await V.fund(o.publicKey());
+    let dailyKey;
+    if (type === "key") { dailyKey = await makeDailyKey("key"); set("fund", "done"); }
+    else {
+      set("fund", "done");
+      current = "daily"; set("daily", "active", "Your device will ask you to confirm.");
+      dailyKey = await makeDailyKey("passkey");
+      set("daily", "done", `Passkey wallet ${ext(contractLink(dailyKey.address), `<span class="mono">${short(dailyKey.address)}</span>`)}`);
+    }
 
     current = "pq"; set("pq", "active");
     const seed = crypto.getRandomValues(new Uint8Array(32));
@@ -214,22 +287,24 @@ async function renderCreating() {
     set("pq", "done", `ML-DSA-44, fingerprint <span class="mono">${V.fingerprint(key.publicKey)}</span>`);
 
     current = "deploy"; set("deploy", "active");
-    const wasm = new Uint8Array(await (await fetch(new URL("quantum_vault.wasm", document.baseURI))).arrayBuffer());
-    const wasmHash = await V.ensureWasm(o.publicKey(), o, wasm);
-    const { vaultId, hash } = await V.deployVault(o.publicKey(), o, wasmHash, { dailyKey: d.publicKey(), pqPublicKey: key.publicKey, limit: DEFAULT_LIMIT });
-    store = { vaultId, owner: o.secret(), daily: d.secret(), pqSeed: bytesToHex(seed), limit: DEFAULT_LIMIT.toString(), entries: [] };
+    const createdLedger = (await V.server.getLatestLedger()).sequence;
+    const wasmHash = await V.ensureWasm(o.publicKey(), o, await loadWasm("quantum_vault.wasm"));
+    const { vaultId, hash } = await V.deployVault(o.publicKey(), o, wasmHash, { dailyKey: dailyKey.address, pqPublicKey: key.publicKey, limit: DEFAULT_LIMIT });
+    store = { vaultId, owner: o.secret(), pqSeed: bytesToHex(seed), limit: DEFAULT_LIMIT.toString(), createdLedger, entries: [] };
+    dailyKey.apply();
     addEntry({ kind: "deploy", text: "Vault opened, 100 XLM daily allowance", hash });
     set("deploy", "done", ext(contractLink(vaultId), `<span class="mono">${short(vaultId)}</span>`));
 
     current = "deposit"; set("deposit", "active");
     const dep = await V.deposit(o.publicKey(), o, vaultId, FIRST_DEPOSIT);
-    addEntry({ kind: "deposit", text: "Deposit from main account", amount: FIRST_DEPOSIT.toString(), dir: "in", hash: dep.hash });
+    addEntry({ kind: "deposit", text: "Deposit", amount: FIRST_DEPOSIT.toString(), dir: "in", hash: dep.hash });
     set("deposit", "done");
     setTimeout(() => { navigate("#overview"); toast("Vault ready"); }, 500);
   } catch (e) {
     set(current, "error");
-    setResult(out, "bad", `${esc(e.message || e)} <button class="btn outline sm" id="retry" style="margin-left:8px">Try again</button>`);
-    $("#retry").onclick = renderCreating;
+    if (!store.vaultId) store = load();
+    setResult(out, "bad", `${esc(explain(e).text)} <button class="btn outline sm" id="retry" style="margin-left:8px">Try again</button>`);
+    $("#retry").onclick = () => renderCreating(type);
   }
 }
 
@@ -304,6 +379,7 @@ function statsRow() {
 // ---------- overview ----------
 function viewOverview() {
   const ownerPk = owner().publicKey();
+  mode = "spend"; // a fresh visit always starts on the everyday spend
   $("#content").innerHTML = `
     ${pageHead("Overview", "Your vault at a glance.")}
     <div class="grid">
@@ -332,7 +408,7 @@ function viewOverview() {
       </div>
       <div class="stack">
         <section class="card">
-          <div class="card-head"><div><h2>Recent activity</h2><p>Every entry links to its transaction.</p></div><a href="#activity" class="small">See all</a></div>
+          <div class="card-head"><div><h2>Recent activity</h2><p>Live from Stellar. Every entry links to its transaction.</p></div><a href="#activity" class="small">See all</a></div>
           <div class="list" data-recent></div>
         </section>
         <section class="card">
@@ -357,7 +433,7 @@ function setMode(m) {
   if (!note) return;
   const left = info ? xlm(info.remaining_today, 0) : "…";
   const copy = {
-    spend: [`${I.key}<span>Signed by your everyday key. Up to <b data-left-inline>${left}</b> XLM more today.</span>`, "Spend", false],
+    spend: [`${isPasskey() ? I.fingerprint : I.key}<span>${isPasskey() ? "Confirmed with Face ID or fingerprint" : "Signed by your everyday key"}. Up to <b data-left-inline>${left}</b> XLM more today.</span>`, "Spend", false],
     quantum: [`${I.lattice}<span>Any amount. Signed with your quantum key in this browser, then verified by Stellar on-chain.</span>`, "Sign and withdraw", true],
     deposit: [`${I.down}<span>Moves XLM from your main account into the vault.</span>`, "Deposit", false],
   }[m];
@@ -382,9 +458,9 @@ async function onMove(ev) {
   const o = owner();
   try {
     if (mode === "spend") {
-      busy(btn, true, "Sending…"); setResult(out, "wait", "Signing with your everyday key…");
-      const d = daily();
-      const r = await serial(() => V.spend(d.publicKey(), d, store.vaultId, to, amount));
+      busy(btn, true, isPasskey() ? "Confirm on device…" : "Sending…");
+      setResult(out, "wait", isPasskey() ? "Confirm with Face ID or fingerprint…" : "Signing with your everyday key…");
+      const r = await serial(() => spendDaily(to, amount));
       addEntry({ kind: "spend", text: `Everyday spend to ${short(to)}`, amount: amount.toString(), dir: "out", hash: r.hash });
       setResult(out, "ok", `Sent ${xlm(amount)} XLM. ${ext(txLink(r.hash), "View transaction")}`);
     } else if (mode === "deposit") {
@@ -442,23 +518,75 @@ function entryRow(e) {
   const proof = e.hash ? `<a class="txh" href="${txLink(e.hash)}" target="_blank" rel="noopener">${e.hash.slice(0, 8)}</a>` : "";
   return `<div class="item"><span class="ico ${cls}">${icon}</span><div class="item-main"><b>${esc(e.text)}</b><span>${when}${proof}</span></div>${amt}</div>`;
 }
+// ---------- on-chain activity ----------
+let chainEntries = null; // null until the first successful read
+let activityAt = 0;
+let activityLoading = null;
+
+function eventToEntry(e) {
+  const t = Date.parse(e.at) || Date.now();
+  const amount = e.data?.amount != null ? String(e.data.amount) : undefined;
+  switch (e.name) {
+    case "vault_opened": return { t, kind: "deploy", text: `Vault opened, ${xlm(e.data.daily_limit, 0)} XLM daily allowance`, hash: e.txHash };
+    case "deposit": return { t, kind: "deposit", text: "Deposit", amount, dir: "in", hash: e.txHash };
+    case "spend": {
+      const to = String(e.topics[0] || "");
+      return { t, kind: "spend", text: to === store.thief ? "Thief spent with the everyday key" : `Everyday spend to ${short(to)}`, amount, dir: "out", hash: e.txHash };
+    }
+    case "quantum_withdraw": return { t, kind: "pq", text: `Quantum withdrawal to ${short(String(e.topics[0] || ""))}`, amount, dir: "out", hash: e.txHash };
+    case "daily_key_changed": return { t, kind: "pq", text: "Everyday key replaced", hash: e.txHash };
+    case "limit_changed": {
+      const l = BigInt(e.data.daily_limit);
+      return { t, kind: "pq", text: l === 0n ? "Everyday key frozen" : `Allowance set to ${xlm(l, 0)} XLM`, hash: e.txHash };
+    }
+    default: return null;
+  }
+}
+
+/** Reads the vault's history from its events on Stellar (throttled). */
+function loadActivity(force = false) {
+  if (!hasVault()) return Promise.resolve();
+  if (activityLoading) return activityLoading;
+  if (!force && Date.now() - activityAt < 8000) return Promise.resolve();
+  const vault = store.vaultId;
+  activityLoading = V.vaultEvents(vault, store.createdLedger)
+    .then((evs) => {
+      if (store.vaultId !== vault) return;
+      chainEntries = evs.map(eventToEntry).filter(Boolean);
+      activityAt = Date.now();
+      drawRecent(); drawActivity();
+    })
+    .catch(() => {})
+    .finally(() => { activityLoading = null; });
+  return activityLoading;
+}
+
+/** Chain history, plus what only this browser knows (blocked attempts never reach the chain). */
+function activityEntries() {
+  const local = store.entries || [];
+  if (!chainEntries) return local;
+  const onChain = new Set(chainEntries.map((e) => e.hash));
+  const extra = local.filter((e) => !e.hash || !onChain.has(e.hash));
+  return [...chainEntries, ...extra].sort((a, b) => b.t - a.t);
+}
+
 function drawRecent() {
   const el = $("[data-recent]");
   if (!el) return;
-  const rows = (store.entries || []).slice(0, 6).map(entryRow);
+  const rows = activityEntries().slice(0, 6).map(entryRow);
   el.innerHTML = rows.length ? rows.join("") : `<p class="empty">Your transfers will show up here.</p>`;
 }
 function drawActivity() {
   const el = $("[data-all]");
   if (!el) return;
-  const rows = (store.entries || []).map(entryRow);
+  const rows = activityEntries().map(entryRow);
   el.innerHTML = rows.length ? rows.join("") : `<p class="empty">Your transfers will show up here.</p>`;
 }
 function viewActivity() {
   $("#content").innerHTML = `
-    ${pageHead("Activity", "Everything this browser has done with the vault.")}
+    ${pageHead("Activity", "Everything that happened in this vault.")}
     <section class="card">
-      <div class="card-head"><div><h2>All activity</h2><p>Blocked attempts never reach the chain, so they have no transaction.</p></div>${ext(contractLink(store.vaultId), "Contract on Stellar Expert")}</div>
+      <div class="card-head"><div><h2>All activity</h2><p>Read from the vault's events on Stellar. Blocked attempts never reach the chain, so this browser keeps those.</p></div>${ext(contractLink(store.vaultId), "Contract on Stellar Expert")}</div>
       <div class="list" data-all></div>
     </section>`;
   bindHead();
@@ -479,7 +607,7 @@ function viewSecurity() {
           <div class="duel">
             <div class="side-card thief">
               <h3>Thief</h3>
-              <ol id="thief-log"><li>Has a copy of your everyday key.</li></ol>
+              <ol id="thief-log"><li>${isPasskey() ? "Has your unlocked phone, so they can pass the Face ID or fingerprint check. You'll be asked to confirm, playing the thief." : "Has a copy of your everyday key."}</li></ol>
               <div class="row"><button class="btn danger sm" id="run-theft">Run the theft</button></div>
             </div>
             <div class="side-card you">
@@ -531,9 +659,8 @@ async function runTheft() {
     if (!store.thief) { const t = Keypair.random(); await V.fund(t.publicKey()); store.thief = t.publicKey(); save(); }
     const cur = await V.vaultInfo(owner().publicKey(), store.vaultId);
     const remaining = BigInt(cur.remaining_today);
-    const d = daily();
     if (remaining > 0n) {
-      const r = await serial(() => V.spend(d.publicKey(), d, store.vaultId, store.thief, remaining));
+      const r = await serial(() => spendDaily(store.thief, remaining));
       addEntry({ kind: "spend", text: "Thief took the rest of today's allowance", amount: remaining.toString(), dir: "out", hash: r.hash });
       logTo("#thief-log", "ok", `Took ${xlm(remaining, 0)} XLM, what was left of today's allowance.`);
     } else {
@@ -541,7 +668,7 @@ async function runTheft() {
     }
     const grab = BigInt(cur.balance) > remaining ? BigInt(cur.balance) - remaining : 1000n * V.STROOPS;
     try {
-      await serial(() => V.spend(d.publicKey(), d, store.vaultId, store.thief, grab));
+      await serial(() => spendDaily(store.thief, grab));
       logTo("#thief-log", "bad", "Drained the vault. This should never happen.");
     } catch (e) {
       const { name } = explain(e);
@@ -568,15 +695,15 @@ async function freeze() {
 async function rotate() {
   const out = $("#steal-result"), btn = $("#rotate");
   try {
-    busy(btn, true, "New key…");
-    const fresh = Keypair.random();
-    await V.fund(fresh.publicKey());
+    busy(btn, true, isPasskey() ? "Confirm on device…" : "New key…");
+    setResult(out, "wait", isPasskey() ? "Creating a new passkey. Your device will ask you to confirm." : "Creating a new everyday key…");
+    const fresh = await serial(() => makeDailyKey(isPasskey() ? "passkey" : "key"));
     busy(btn, false);
-    const oldKey = daily().publicKey();
-    const r = await quantum("set_daily_key", [fresh.publicKey()], { btn, out });
-    store.daily = fresh.secret(); save();
+    const oldKey = dailyAddress();
+    const r = await quantum("set_daily_key", [fresh.address], { btn, out });
+    fresh.apply(); save();
     addEntry({ kind: "pq", text: `Everyday key replaced (old ${short(oldKey)})`, hash: r.hash });
-    logTo("#owner-log", "done", "Replaced the everyday key. The stolen copy is useless now.");
+    logTo("#owner-log", "done", "Replaced the everyday key. The stolen one is useless now.");
     let note = "";
     if (BigInt(store.limit || 0) === 0n) {
       const r2 = await quantum("set_limit", [DEFAULT_LIMIT], { btn, out });
@@ -616,7 +743,7 @@ function viewKeys() {
         <div class="card-head"><div><h2>Key details</h2></div></div>
         <dl class="kv">
           <dt>Vault contract</dt><dd class="mono">${ext(contractLink(store.vaultId), store.vaultId)}</dd>
-          <dt>Everyday key</dt><dd class="mono" data-daily-key>${daily().publicKey()}</dd>
+          <dt>Everyday key</dt><dd>${isPasskey() ? `<span class="pill">${I.fingerprint}Passkey</span> <span class="mono">${ext(contractLink(store.passkey.wallet), store.passkey.wallet)}</span>` : `<span class="pill">${I.key}Browser key</span> <span class="mono" data-daily-key>${daily().publicKey()}</span>`}</dd>
           <dt>Quantum key</dt><dd><span class="mono">ML-DSA-44, fingerprint ${V.fingerprint(pq().publicKey)}</span></dd>
           <dt>Main account</dt><dd class="mono">${owner().publicKey()}</dd>
           <dt>Signatures used</dt><dd data-nonce-text>—</dd>
@@ -624,9 +751,9 @@ function viewKeys() {
         <div class="warn">${I.alert}<span>Clearing this browser without a backup loses the quantum key, and anything above the daily allowance stays locked for good.</span></div>
       </section>
       <section class="card">
-        <div class="card-head"><div><h2>Backup and restore</h2><p>The backup file holds every key. Anyone with it controls the vault.</p></div></div>
+        <div class="card-head"><div><h2>Backup and restore</h2><p>The backup is locked with a password you choose. ${isPasskey() ? "Your passkey itself stays on your device and syncs with your phone or computer account." : ""}</p></div></div>
         <div class="stack" style="gap:10px">
-          <button class="btn primary block" data-backup>${I.download}Download backup</button>
+          <button class="btn primary block" data-backup>${I.lock}Download encrypted backup</button>
           <label class="btn outline block" for="restore-file" tabindex="0" id="restore-label">${I.upload}Restore another vault</label>
           <input type="file" id="restore-file" accept="application/json,.json" hidden />
           <button class="btn danger block" id="forget">Remove vault from this browser</button>
@@ -663,6 +790,7 @@ async function refresh() {
   }
   if (mine !== refreshSeq || !hasVault()) return; // a newer refresh started: drop this answer
   info = data;
+  loadActivity(true);
   const limit = BigInt(info.daily_limit), spent = BigInt(info.spent_today), left = BigInt(info.remaining_today);
   store.limit = limit.toString(); save();
   const frozen = limit === 0n;
@@ -679,7 +807,7 @@ async function refresh() {
   if (ks) { ks.textContent = frozen ? "Frozen" : "Active"; ks.className = frozen ? "bad" : "ok"; }
   set("[data-nonce]", String(info.nonce));
   set("[data-nonce-text]", `${info.nonce} quantum ${Number(info.nonce) === 1 ? "signature" : "signatures"}, each usable once`);
-  set("[data-daily-key]", info.daily_key);
+  if (!isPasskey()) set("[data-daily-key]", info.daily_key);
   const st = $("[data-status]");
   if (st) {
     st.className = `status ${frozen ? "frozen" : "ok"}`;
@@ -705,23 +833,31 @@ async function pingNetwork() {
 }
 
 // ---------- backup ----------
-function backup() {
-  const data = {
-    app: "strongroom", network: "testnet", createdAt: new Date().toISOString(),
-    vaultId: store.vaultId, owner: store.owner, daily: store.daily, pqSeed: store.pqSeed, limit: store.limit,
-    entries: store.entries || [],
-    warning: "Anyone with this file controls the vault. Testnet only.",
+async function backup() {
+  const pw = await askPassword({
+    title: "Protect your backup",
+    text: "Choose a password. You'll need it to restore this vault. Nobody can reset it for you.",
+    confirm: true,
+    submitLabel: "Download backup",
+  });
+  if (pw === null) return;
+  const secret = {
+    owner: store.owner, dailyType: store.dailyType || "key", daily: store.daily, passkey: store.passkey,
+    pqSeed: store.pqSeed, limit: store.limit, createdLedger: store.createdLedger, thief: store.thief, entries: store.entries || [],
   };
+  const file = await encryptBackup(secret, pw, { network: "testnet", vaultId: store.vaultId, createdAt: new Date().toISOString() });
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(file, null, 2)], { type: "application/json" }));
   a.download = `strongroom-backup-${store.vaultId.slice(0, 6)}.json`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  toast("Backup downloaded");
+  toast("Encrypted backup downloaded");
 }
 
 // ---------- routing ----------
+let routedVault = null;
 function route() {
+  if (store.vaultId !== routedVault) { chainEntries = null; activityAt = 0; routedVault = store.vaultId; }
   if (!hasVault()) { clearInterval(netTimer); netTimer = null; clearTimeout(retryTimer); return renderLanding(); }
   const page = currentPage();
   document.title = `${PAGES.find((p) => p.id === page).label} · Strongroom`;

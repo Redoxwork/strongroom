@@ -9,10 +9,11 @@
     "test:contract": "cd contracts/vault && cargo test",
     "demo": "node scripts/demo.mjs build/quantum_vault.wasm",
     "dev": "vite app",
-    "build": "./build.sh && cp build/quantum_vault.wasm app/public/ && vite build app",
+    "build": "./build.sh && cp build/*.wasm app/public/ && vite build app",
     "build:app": "vite build app",
     "preview": "vite preview app --outDir ../dist",
-    "test": "cd contracts/vault && cargo test"
+    "test": "cd contracts/vault && cargo test && cd ../passkey-wallet && cargo test",
+    "demo:passkey": "node scripts/passkey-check.mjs"
   },
   "dependencies": {
     "@fontsource/jetbrains-mono": "^5.3.1",
@@ -22,6 +23,7 @@
     "buffer": "^6.0.3"
   },
   "devDependencies": {
+    "@noble/curves": "^2.5.0",
     "vite": "^8.4.4"
   }
 }
