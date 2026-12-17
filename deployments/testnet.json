@@ -1,19 +1,19 @@
 {
   "network": "testnet",
-  "vaultId": "CDYM6JGLWVNDMBBDCMTINKNLAUYMWTGHX3ZL2WAQIRWRYDBH2DCYB24J",
-  "wasmHash": "73e52710cc9a8b8533ca0b03869e89a3e650cc1a82e221f5102c0e2beb4cf961",
+  "vaultId": "CBGZDJYAXGKXRNFJT2A64MIJSV3GNPZK7QGMOAW5FME2A7OAGLFXGH6W",
+  "wasmHash": "3d4058b9ca73e656082a475b568e55e30aaf0b6b9007c44ac99c6b6a1cf43ebb",
   "finalBalanceXLM": 90,
-  "dailyKey": "GAODYZPLPO2JV5ZAKAKDE3N6HLS6654P337KU4TOCEUCRDJP6F24ZE6C",
+  "dailyKey": "GB6YJC3KNXWDWKCOYZPUWIKSNDCUCBMHSEXS5RB5NAHPSFXKUNBJNUH7",
   "nonce": 4,
   "steps": [
     {
       "step": "upload wasm",
-      "hash": "d8af81adc253090ac6e3c02dc269b17d1ae704933104691d60154e5564b59222"
+      "hash": "179e4b5d7559a145fcb0e6fa4e04547ce0c2326dc8d610cf74f9cfa166415ca4"
     },
     {
       "step": "deploy vault (limit 100 XLM/day)",
-      "hash": "9d1aeccce1796ef84dd4c5ee4aab9d97d1f032659542e17e0bd134ec1c2d95f2",
-      "vaultId": "CDYM6JGLWVNDMBBDCMTINKNLAUYMWTGHX3ZL2WAQIRWRYDBH2DCYB24J"
+      "hash": "2bae74f25f9be71aa669f9633b997b0dc14f02f955519720c344aab523306ee1",
+      "vaultId": "CBGZDJYAXGKXRNFJT2A64MIJSV3GNPZK7QGMOAW5FME2A7OAGLFXGH6W"
     },
     {
       "step": "client message encoding matches contract",
@@ -21,11 +21,11 @@
     },
     {
       "step": "deposit 500 XLM",
-      "hash": "a13a06741ea9fb40faade7b9e93b956bc585fc63649b8f668c872b90c5a1e65d"
+      "hash": "9bd1528a71a98695f0cc0c6a61795a071ce179142e37e89acbab168555de0084"
     },
     {
       "step": "daily key spends 60 XLM",
-      "hash": "3af1cd3a217c9bcb40ab3b53c62a864d3e257b593091bf1d9c096bd9bfac3ded"
+      "hash": "e26b2154878e6b36231078a194a1cc7b9ceec144c0f0348e9e667f27c4fc486c"
     },
     {
       "step": "daily key tries 50 XLM more (over limit)",
@@ -35,7 +35,7 @@
     },
     {
       "step": "quantum key withdraws 300 XLM",
-      "hash": "df87fa1772f445cbc54c7f0fbba016f3bfb0d33b974b2c70eeff7bd18028e2ed"
+      "hash": "bfae2f367bea3f12cc92e4484127a8abb012d67a92ccaec476f5bcb7251fc550"
     },
     {
       "step": "replay of used quantum signature",
@@ -51,7 +51,7 @@
     },
     {
       "step": "thief with daily key takes remaining 40 XLM",
-      "hash": "e16784cdd0132999d8fa55b5ee0e52987bd46f519520751b2f2420186094416e"
+      "hash": "01257073637046dd37638df697487ca1334cbaa3f8865a29db5eb610f63d7167"
     },
     {
       "step": "thief tries to drain 100 XLM",
@@ -61,25 +61,25 @@
     },
     {
       "step": "quantum key freezes daily key (limit 0)",
-      "hash": "41b77623b2484d5b1d2be6e58d8f65788cf25db01343f50d0083f2e946360e09"
+      "hash": "2f2cdbc341f4c614f13c39a7558e19efdfa674662857d08dc687e02babf76f13"
     },
     {
       "step": "quantum key rotates daily key",
-      "hash": "90b627ed232fbc9e9195235fd9e45d0dfa8a830d4c13dc096d8675c30cac3f9f"
+      "hash": "3eef45fed22b87799f5b27f4f2fc21d58631506a2eeab67bf47c434c493d7b02"
     },
     {
       "step": "quantum key sets limit to 200 XLM",
-      "hash": "8c8066772574e15a0c7006c34c6b438e5a3de9160448cb157c1aff33f0e6e145"
+      "hash": "838d3b6b03c9beaf8f579d103c768949b6fd17de90a215370394c3fcada35229"
     },
     {
       "step": "old (stolen) daily key tries to spend 10 XLM",
       "blocked": true,
       "error": "NotAuthorized",
-      "raw": "Transaction failed: b762b092a05f0ef759d50816fa2da22ebcd7bbddd838ecc00d9f616336a578fd"
+      "raw": "Transaction failed: 6655d321e3f13686fe29e54e0f9d838a8d0cae4b076a59fc584c60a44435f55e"
     },
     {
       "step": "new daily key spends 10 XLM",
-      "hash": "adcdd8943c2818b07eef8fc01d5fc3605f8ecc64fa1d6e69ee1beee2664e03d4"
+      "hash": "a9c92fbe96faf15f49e2781b0856f725794148f65db57a6629a56ce6c0f0cfbd"
     }
   ]
 }

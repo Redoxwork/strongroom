@@ -25,12 +25,15 @@ impl Passkey {
     }
     /// Builds a WebAuthn assertion the way a browser does.
     fn assert(&self, env: &Env, payload: &[u8; 32], flags: u8, challenge_override: Option<String>) -> WebAuthnSignature {
-        let mut auth_data = StdVec::from(Sha256::digest(b"redoxwork.github.io").as_slice());
+        self.assert_full(env, payload, flags, challenge_override, "redoxwork.github.io", "webauthn.get")
+    }
+    fn assert_full(&self, env: &Env, payload: &[u8; 32], flags: u8, challenge_override: Option<String>, rp: &str, typ: &str) -> WebAuthnSignature {
+        let mut auth_data = StdVec::from(Sha256::digest(rp.as_bytes()).as_slice());
         auth_data.push(flags);
         auth_data.extend_from_slice(&[0, 0, 0, 7]);
         let challenge = challenge_override.unwrap_or_else(|| URL_SAFE_NO_PAD.encode(payload));
         let cdj = format!(
-            "{{\"type\":\"webauthn.get\",\"challenge\":\"{challenge}\",\"origin\":\"https://redoxwork.github.io\",\"crossOrigin\":false}}"
+            "{{\"type\":\"{typ}\",\"challenge\":\"{challenge}\",\"origin\":\"https://redoxwork.github.io\",\"crossOrigin\":false}}"
         );
         let mut msg = auth_data.clone();
         msg.extend_from_slice(&Sha256::digest(cdj.as_bytes()));
@@ -46,7 +49,8 @@ impl Passkey {
 
 fn setup(pk: &Passkey) -> (Env, Address) {
     let env = Env::default();
-    let id = env.register(PasskeyWallet, (pk.public_key(&env),));
+    let rp = BytesN::from_array(&env, &Sha256::digest(b"redoxwork.github.io").into());
+    let id = env.register(PasskeyWallet, (pk.public_key(&env), rp));
     (env, id)
 }
 
@@ -132,5 +136,51 @@ fn tampered_client_data_fails() {
     let last = raw.len() - 2;
     raw[last] = b' ';
     sig.client_data_json = Bytes::from_slice(&env, &raw);
+    assert!(!check(&env, &id, payload, sig));
+}
+
+// ---------- attack: presence without verification ----------
+// An assertion with only "user present" (a tap, no Face ID / PIN) must not pass.
+#[test]
+fn attack_no_user_verification_rejected() {
+    let pk = Passkey::new(3);
+    let (env, id) = setup(&pk);
+    let payload = [9u8; 32];
+    assert!(!check(&env, &id, payload, pk.assert(&env, &payload, 0x01, None)));
+}
+
+// ---------- attack: wallet used for something other than a vault spend ----------
+#[test]
+fn attack_wallet_signs_other_calls_rejected() {
+    let pk = Passkey::new(3);
+    let (env, id) = setup(&pk);
+    let payload = [9u8; 32];
+    let ctx = vec![&env, Context::Contract(ContractContext {
+        contract: Address::generate(&env),
+        fn_name: Symbol::new(&env, "transfer"),
+        args: vec![&env, 5i128.into_val(&env)],
+    })];
+    let ok = env.try_invoke_contract_check_auth::<WalletError>(
+        &id, &BytesN::from_array(&env, &payload), pk.assert(&env, &payload, 0x05, None).into_val(&env), &ctx).is_ok();
+    assert!(!ok, "passkey wallet authorized a token transfer");
+}
+
+// ---------- attack: phishing site / lookalike domain ----------
+#[test]
+fn attack_assertion_for_other_site_rejected() {
+    let pk = Passkey::new(3);
+    let (env, id) = setup(&pk);
+    let payload = [9u8; 32];
+    let sig = pk.assert_full(&env, &payload, 0x05, None, "redoxwork-github.io.evil.example", "webauthn.get");
+    assert!(!check(&env, &id, payload, sig));
+}
+
+// ---------- attack: registration signature passed off as a login ----------
+#[test]
+fn attack_create_type_rejected() {
+    let pk = Passkey::new(3);
+    let (env, id) = setup(&pk);
+    let payload = [9u8; 32];
+    let sig = pk.assert_full(&env, &payload, 0x05, None, "redoxwork.github.io", "webauthn.create");
     assert!(!check(&env, &id, payload, sig));
 }

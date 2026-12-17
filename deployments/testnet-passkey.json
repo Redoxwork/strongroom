@@ -1,20 +1,38 @@
 {
   "network": "testnet",
-  "passkeyWallet": "CD4U5JXMUC2WAYFWV6ZCISIU7RQ4YNWKIQGUKBCFQSJCASMBP7WWPIN5",
-  "vaultId": "CCXRKMHGE6YDXDWUVTUJZJHMHHP5ZGETCEGPXFDYFO2W3HROLMVNJOOX",
-  "passkeySpendTx": "b94c646861054c4d4e1a521db37525dd778277f3889de7f6233c80588c7b6a50",
+  "passkeyWallet": "CCY4HGM2IDBTE7QWGMN35WO6E47FC26ZF7DQAYNC7TDH62V42ETCHCO6",
+  "vaultId": "CC6EHPZTDORWPJ6MUO3FMPE4GXQAT2MS4XOJUDRSB5X4EBJ6TMTKXL7Y",
+  "passkeySpendTx": "0261b2f696845f0d5f8a162d222435b9aabeac20a383bbc7bc5960597edb9972",
+  "attacks": [
+    {
+      "label": "tap without Face ID / PIN (user not verified)",
+      "blocked": true
+    },
+    {
+      "label": "approval made on a phishing site",
+      "blocked": true
+    },
+    {
+      "label": "registration signature passed off as approval",
+      "blocked": true
+    },
+    {
+      "label": "passkey wallet used for a token transfer",
+      "blocked": true
+    }
+  ],
   "events": [
     {
       "name": "vault_opened",
-      "tx": "1b37ebbf5347d773438d6114b07fdb200fce214d4266f23d16ee349371afd89b"
+      "tx": "200c5eee2600f0562299ad8881417b79694aa5886baf382d79521026b505a4fe"
     },
     {
       "name": "deposit",
-      "tx": "ce33cfa909621e430ebf61421c0868c03dbe5bb521fef3328e108225000c25f3"
+      "tx": "c9646eb454ef61ad886bb5fa2d7cdccd78e7a3f57cc6714a7d8ddda03144ffc7"
     },
     {
       "name": "spend",
-      "tx": "b94c646861054c4d4e1a521db37525dd778277f3889de7f6233c80588c7b6a50"
+      "tx": "0261b2f696845f0d5f8a162d222435b9aabeac20a383bbc7bc5960597edb9972"
     }
   ]
 }

@@ -206,8 +206,12 @@ export async function deployContract(source, signer, wasmHash, constructorArgs) 
   return { hash: r.hash, contractId: Address.fromScVal(r.result.returnValue).toString() };
 }
 
-export const deployPasskeyWallet = (source, signer, wasmHash, publicKey) =>
-  deployContract(source, signer, wasmHash, [xdr.ScVal.scvBytes(Buffer.from(publicKey))]);
+/** `rpId` is the website the passkey belongs to; the wallet only accepts approvals made for it. */
+export const deployPasskeyWallet = (source, signer, wasmHash, publicKey, rpId) =>
+  deployContract(source, signer, wasmHash, [
+    xdr.ScVal.scvBytes(Buffer.from(publicKey)),
+    xdr.ScVal.scvBytes(hash(Buffer.from(rpId))),
+  ]);
 
 /** Everyday spend authorized by a passkey wallet; `source` only pays the fee. */
 export const spendWithPasskey = (source, signer, vault, to, amount, authSigner) =>

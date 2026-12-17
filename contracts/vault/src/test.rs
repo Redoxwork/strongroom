@@ -72,7 +72,7 @@ fn deposit_and_info() {
     let i = t.vault.info();
     assert_eq!(i.balance, 5_000);
     assert_eq!(i.daily_limit, LIMIT);
-    assert_eq!(i.remaining_today, LIMIT);
+    assert_eq!(i.available, LIMIT);
     assert_eq!(i.nonce, 0);
     assert_eq!(i.daily_key, t.daily);
 }
@@ -84,7 +84,7 @@ fn daily_key_spends_within_limit() {
     t.vault.spend(&to, &60);
     t.vault.spend(&to, &40);
     assert_eq!(t.token.balance(&to), 100);
-    assert_eq!(t.vault.info().remaining_today, 0);
+    assert_eq!(t.vault.info().available, 0);
 }
 
 #[test]
@@ -98,12 +98,23 @@ fn daily_key_blocked_over_limit() {
 }
 
 #[test]
+fn allowance_refills_gradually() {
+    let t = setup();
+    let to = Address::generate(&t.env);
+    t.vault.spend(&to, &100);
+    t.env.ledger().with_mut(|l| l.timestamp += 43_200); // 12 hours: half refilled
+    assert_eq!(t.vault.info().available, 50);
+    assert!(t.vault.try_spend(&to, &51).is_err());
+    t.vault.spend(&to, &50);
+}
+
+#[test]
 fn limit_resets_next_day() {
     let t = setup();
     let to = Address::generate(&t.env);
     t.vault.spend(&to, &100);
     t.env.ledger().with_mut(|l| l.timestamp += 86_400);
-    assert_eq!(t.vault.info().remaining_today, LIMIT);
+    assert_eq!(t.vault.info().available, LIMIT);
     t.vault.spend(&to, &100);
     assert_eq!(t.token.balance(&to), 200);
 }
@@ -257,4 +268,21 @@ fn events_for_activity_history() {
         .collect();
     assert_eq!(ours.len(), 1);
     assert!(ours[0].contains("StringM(spend)"));
+}
+
+// ---------- attack: midnight burst ----------
+// A thief with the everyday key spends the full allowance just before 00:00 UTC
+// and again just after, taking twice the daily limit within two minutes.
+#[test]
+fn attack_midnight_burst_is_capped() {
+    let t = setup();
+    let thief = Address::generate(&t.env);
+    // 23:59:00 UTC
+    t.env.ledger().with_mut(|l| l.timestamp = (l.timestamp / 86_400 + 1) * 86_400 - 60);
+    t.vault.spend(&thief, &LIMIT);
+    // 00:00:30 UTC, ninety seconds later
+    t.env.ledger().with_mut(|l| l.timestamp += 90);
+    let second = t.vault.try_spend(&thief, &LIMIT);
+    assert!(second.is_err(), "thief took {} in 90 seconds", 2 * LIMIT);
+    assert_eq!(t.token.balance(&thief), LIMIT);
 }

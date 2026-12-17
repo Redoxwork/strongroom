@@ -44,8 +44,8 @@ enum Key {
     PqKey,
     Token,
     Limit,
-    Day,
-    SpentToday,
+    Available,
+    LastRefill,
     Nonce,
 }
 
@@ -56,8 +56,8 @@ pub struct VaultInfo {
     pub daily_key: Address,
     pub token: Address,
     pub daily_limit: i128,
-    pub spent_today: i128,
-    pub remaining_today: i128,
+    /// What the everyday key can spend right now. Refills over 24 hours.
+    pub available: i128,
     pub nonce: u64,
     pub balance: i128,
 }
@@ -117,15 +117,18 @@ fn token_client(env: &Env) -> token::Client<'_> {
     token::Client::new(env, &get::<Address>(env, Key::Token))
 }
 
-/// Spent-today counter, reset when the ledger day changes.
-fn spent_today(env: &Env) -> i128 {
-    let today = env.ledger().timestamp() / DAY;
-    let day: u64 = get(env, Key::Day);
-    if day == today {
-        get(env, Key::SpentToday)
-    } else {
-        0
-    }
+/// The everyday allowance is a bucket that refills continuously: an empty
+/// bucket refills fully over 24 hours. Unlike a counter that resets at
+/// midnight, it never lets anyone spend twice the limit in a short time.
+fn available_now(env: &Env) -> (i128, u64) {
+    let now = env.ledger().timestamp();
+    let limit: i128 = get(env, Key::Limit);
+    let avail: i128 = get(env, Key::Available);
+    let last: u64 = get(env, Key::LastRefill);
+    let elapsed = now.saturating_sub(last).min(DAY) as i128;
+    let refill = limit.checked_mul(elapsed).unwrap() / DAY as i128;
+    let total = avail.checked_add(refill).unwrap();
+    (if total > limit { limit } else { total }, now)
 }
 
 /// Builds the exact bytes the quantum key must sign:
@@ -171,8 +174,8 @@ impl QuantumVault {
         s.set(&Key::PqKey, &pq_key);
         s.set(&Key::Token, &token);
         s.set(&Key::Limit, &daily_limit);
-        s.set(&Key::Day, &(env.ledger().timestamp() / DAY));
-        s.set(&Key::SpentToday, &0i128);
+        s.set(&Key::Available, &daily_limit);
+        s.set(&Key::LastRefill, &env.ledger().timestamp());
         s.set(&Key::Nonce, &0u64);
         VaultOpened { daily_key, daily_limit }.publish(&env);
         bump(&env);
@@ -196,15 +199,13 @@ impl QuantumVault {
         if amount <= 0 {
             panic_with_error!(&env, VaultError::BadAmount);
         }
-        let spent = spent_today(&env);
-        let limit: i128 = get(&env, Key::Limit);
-        let new_spent = spent.checked_add(amount).unwrap();
-        if new_spent > limit {
+        let (avail, now) = available_now(&env);
+        if amount > avail {
             panic_with_error!(&env, VaultError::OverDailyLimit);
         }
         let s = env.storage().instance();
-        s.set(&Key::Day, &(env.ledger().timestamp() / DAY));
-        s.set(&Key::SpentToday, &new_spent);
+        s.set(&Key::Available, &(avail - amount));
+        s.set(&Key::LastRefill, &now);
         token_client(&env).transfer(&env.current_contract_address(), &to, &amount);
         Spend { to, amount }.publish(&env);
         bump(&env);
@@ -243,7 +244,18 @@ impl QuantumVault {
         let mut args: Vec<Val> = Vec::new(&env);
         args.push_back(daily_limit.into_val(&env));
         require_pq(&env, "set_limit", args, nonce, &sig);
-        env.storage().instance().set(&Key::Limit, &daily_limit);
+        // Lowering never adds headroom; raising adds only the difference.
+        let (avail, now) = available_now(&env);
+        let old: i128 = get(&env, Key::Limit);
+        let new_avail = if daily_limit <= old {
+            if avail < daily_limit { avail } else { daily_limit }
+        } else {
+            avail + (daily_limit - old)
+        };
+        let s = env.storage().instance();
+        s.set(&Key::Limit, &daily_limit);
+        s.set(&Key::Available, &new_avail);
+        s.set(&Key::LastRefill, &now);
         LimitChanged { daily_limit, nonce }.publish(&env);
         bump(&env);
     }
@@ -256,13 +268,12 @@ impl QuantumVault {
 
     pub fn info(env: Env) -> VaultInfo {
         let daily_limit: i128 = get(&env, Key::Limit);
-        let spent = spent_today(&env);
+        let (available, _) = available_now(&env);
         VaultInfo {
             daily_key: get(&env, Key::DailyKey),
             token: get(&env, Key::Token),
             daily_limit,
-            spent_today: spent,
-            remaining_today: if daily_limit > spent { daily_limit - spent } else { 0 },
+            available,
             nonce: get(&env, Key::Nonce),
             balance: token_client(&env).balance(&env.current_contract_address()),
         }

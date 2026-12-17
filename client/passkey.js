@@ -25,7 +25,7 @@ export async function createPasskey(label = "Strongroom vault") {
       rp: { name: "Strongroom" },
       user: { id: crypto.getRandomValues(new Uint8Array(16)), name: label, displayName: label },
       pubKeyCredParams: [{ type: "public-key", alg: -7 }], // ES256 (P-256)
-      authenticatorSelection: { residentKey: "preferred", userVerification: "preferred" },
+      authenticatorSelection: { residentKey: "preferred", userVerification: "required" },
       attestation: "none",
       timeout: 120000,
     },
@@ -61,7 +61,7 @@ export async function passkeySign(credentialId, payload) {
     publicKey: {
       challenge: new Uint8Array(payload),
       allowCredentials: [{ type: "public-key", id: fromB64url(credentialId) }],
-      userVerification: "preferred",
+      userVerification: "required",
       timeout: 120000,
     },
   });

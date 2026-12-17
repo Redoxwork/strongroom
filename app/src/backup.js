@@ -75,3 +75,10 @@ export function askPassword({ title, text, confirm = false, submitLabel = "Conti
     d.querySelector("#pw1").focus();
   });
 }
+
+// ---------- vault password: the quantum key is stored encrypted ----------
+export const encryptSeed = async (seedHex, password) => {
+  const f = await encryptBackup({ seed: seedHex }, password, {});
+  return { kdf: f.kdf, cipher: f.cipher };
+};
+export const decryptSeed = async (enc, password) => (await decryptBackup(enc, password)).seed;
